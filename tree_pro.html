@@ -395,7 +395,7 @@
                     <input type="file" id="file-input" multiple accept="image/*">
                 </label>
             </div>
-            <div class="hint-text">Tap a photo to send hearts</div>
+            <div class="hint-text">Tap a photo or make a heart with both hands</div>
             <div class="hint-text" style="opacity: 0.7; font-size: 8px;">Select more photos to add them to the tree</div>
         </div>
     </div>
@@ -481,6 +481,8 @@
         const heartParticles = [];
         const photoRaycaster = new THREE.Raycaster();
         const photoPointer = new THREE.Vector2();
+        let heartGestureLatched = false;
+        let lastHeartGestureDetectedAt = 0;
         const debugInfo = document.getElementById('debug-info');
 
         async function init() {
@@ -1002,7 +1004,10 @@
         }
 
         function launchHeartsFromPhoto(photoGroup) {
-            const origin = photoGroup.getWorldPosition(new THREE.Vector3());
+            launchHeartsAtPosition(photoGroup.getWorldPosition(new THREE.Vector3()));
+        }
+
+        function launchHeartsAtPosition(origin) {
             const heartColors = [0xff6f91, 0xff9eb6, 0xffd166, 0xf08fca];
 
             for (let i = 0; i < 12; i++) {
@@ -1037,6 +1042,38 @@
                     rotationSpeed: (Math.random() - 0.5) * 1.8
                 });
             }
+        }
+
+        function detectTwoHandHeartGesture(hands) {
+            if (hands.length < 2) return null;
+
+            const first = hands[0];
+            const second = hands[1];
+            const firstSize = Math.hypot(first[0].x - first[9].x, first[0].y - first[9].y);
+            const secondSize = Math.hypot(second[0].x - second[9].x, second[0].y - second[9].y);
+            const handSize = (firstSize + secondSize) / 2;
+            if (handSize < 0.035) return null;
+
+            const thumbGap = Math.hypot(first[4].x - second[4].x, first[4].y - second[4].y);
+            const indexGap = Math.hypot(first[8].x - second[8].x, first[8].y - second[8].y);
+            const indexCenterY = (first[8].y + second[8].y) / 2;
+            const thumbCenterY = (first[4].y + second[4].y) / 2;
+            const heartHeight = thumbCenterY - indexCenterY;
+
+            if (thumbGap > handSize * 0.6 || indexGap > handSize * 0.9 || heartHeight < handSize * 0.22) {
+                return null;
+            }
+
+            return {
+                x: (first[4].x + second[4].x + first[8].x + second[8].x) / 4,
+                y: (first[4].y + second[4].y + first[8].y + second[8].y) / 4
+            };
+        }
+
+        function handPointToWorld(x, y) {
+            const point = new THREE.Vector3(1 - x * 2, 1 - y * 2, 0.5).unproject(camera);
+            const direction = point.sub(camera.position).normalize();
+            return camera.position.clone().addScaledVector(direction, 30);
         }
 
         function handlePhotoPointer(event) {
@@ -1185,7 +1222,7 @@
                     delegate: "GPU"
                 },
                 runningMode: "VIDEO",
-                numHands: 1
+                numHands: 2
             });
             
             // Kiểm tra quyền camera trước khi yêu cầu
@@ -1227,9 +1264,31 @@
         // XỬ LÝ CỬ CHỈ - Sử dụng tỷ lệ tương đối thay vì khoảng cách tuyệt đối
         // ============================================
         function processGestures(result) {
-            if (result.landmarks && result.landmarks.length > 0) {
+            const hands = result.landmarks || [];
+            const now = performance.now();
+            const heartCenter = detectTwoHandHeartGesture(hands);
+
+            if (heartCenter) {
                 STATE.hand.detected = true;
-                const lm = result.landmarks[0];
+                STATE.hand.x = (hands[0][9].x - 0.5) * 2;
+                STATE.hand.y = (hands[0][9].y - 0.5) * 2;
+                lastHeartGestureDetectedAt = now;
+
+                if (!heartGestureLatched) {
+                    launchHeartsAtPosition(handPointToWorld(heartCenter.x, heartCenter.y));
+                    heartGestureLatched = true;
+                }
+
+                debugInfo.innerText = "Heart gesture detected";
+                return;
+            }
+
+            if (heartGestureLatched && now - lastHeartGestureDetectedAt < 400) return;
+            heartGestureLatched = false;
+
+            if (hands.length > 0) {
+                STATE.hand.detected = true;
+                const lm = hands[0];
                 STATE.hand.x = (lm[9].x - 0.5) * 2; 
                 STATE.hand.y = (lm[9].y - 0.5) * 2;
 
