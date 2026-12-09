@@ -395,7 +395,7 @@
                     <input type="file" id="file-input" multiple accept="image/*">
                 </label>
             </div>
-            <div class="hint-text">Your 8 memories are already hanging on the tree</div>
+            <div class="hint-text">Tap a photo to send hearts</div>
             <div class="hint-text" style="opacity: 0.7; font-size: 8px;">Select more photos to add them to the tree</div>
         </div>
     </div>
@@ -477,6 +477,10 @@
         let handLandmarker, video;
         let caneTexture; 
         let snowSystem; 
+        let heartTexture;
+        const heartParticles = [];
+        const photoRaycaster = new THREE.Raycaster();
+        const photoPointer = new THREE.Vector2();
         const debugInfo = document.getElementById('debug-info');
 
         async function init() {
@@ -484,6 +488,7 @@
             setupEnvironment(); 
             setupLights();
             createTextures();
+            createHeartTexture();
             createParticles(); 
             createDust();
             createSnow(); 
@@ -953,6 +958,7 @@
             photo.position.z = 0.04;
 
             const group = new THREE.Group();
+            group.userData.isMemoryPhoto = true;
             group.add(frame);
             group.add(photo);
             
@@ -965,6 +971,113 @@
             particleSystem.push(new Particle(group, 'PHOTO', false));
 
             updatePhotoLayout();
+        }
+
+        function createHeartTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128;
+            canvas.height = 128;
+            const context = canvas.getContext('2d');
+
+            context.beginPath();
+            context.moveTo(64, 112);
+            context.bezierCurveTo(52, 101, 15, 75, 15, 47);
+            context.bezierCurveTo(15, 20, 48, 14, 64, 38);
+            context.bezierCurveTo(80, 14, 113, 20, 113, 47);
+            context.bezierCurveTo(113, 75, 76, 101, 64, 112);
+            context.closePath();
+            const heartFill = context.createLinearGradient(24, 20, 100, 112);
+            heartFill.addColorStop(0, '#ffffff');
+            heartFill.addColorStop(1, '#e8e8e8');
+            context.fillStyle = heartFill;
+            context.fill();
+
+            context.beginPath();
+            context.ellipse(43, 43, 8, 4, -0.6, 0, Math.PI * 2);
+            context.fillStyle = 'rgba(255, 255, 255, 0.62)';
+            context.fill();
+
+            heartTexture = new THREE.CanvasTexture(canvas);
+            heartTexture.colorSpace = THREE.SRGBColorSpace;
+        }
+
+        function launchHeartsFromPhoto(photoGroup) {
+            const origin = photoGroup.getWorldPosition(new THREE.Vector3());
+            const heartColors = [0xff6f91, 0xff9eb6, 0xffd166, 0xf08fca];
+
+            for (let i = 0; i < 12; i++) {
+                const material = new THREE.SpriteMaterial({
+                    map: heartTexture,
+                    color: heartColors[i % heartColors.length],
+                    transparent: true,
+                    opacity: 0.96,
+                    depthWrite: false,
+                    toneMapped: false
+                });
+                const sprite = new THREE.Sprite(material);
+                const size = 0.42 + Math.random() * 0.34;
+                const spread = (Math.random() - 0.5) * 1.2;
+                sprite.position.copy(origin);
+                sprite.position.x += spread * 0.3;
+                sprite.position.y += (Math.random() - 0.5) * 0.35;
+                sprite.position.z += (Math.random() - 0.5) * 0.3;
+                sprite.scale.set(size, size, 1);
+                scene.add(sprite);
+
+                heartParticles.push({
+                    sprite,
+                    velocity: new THREE.Vector3(
+                        spread,
+                        3.8 + Math.random() * 2.8,
+                        (Math.random() - 0.5) * 1.0
+                    ),
+                    size,
+                    age: 0,
+                    lifetime: 1.45 + Math.random() * 0.7,
+                    rotationSpeed: (Math.random() - 0.5) * 1.8
+                });
+            }
+        }
+
+        function handlePhotoPointer(event) {
+            const bounds = renderer.domElement.getBoundingClientRect();
+            photoPointer.x = ((event.clientX - bounds.left) / bounds.width) * 2 - 1;
+            photoPointer.y = -((event.clientY - bounds.top) / bounds.height) * 2 + 1;
+            photoRaycaster.setFromCamera(photoPointer, camera);
+
+            const intersections = photoRaycaster.intersectObjects(photoMeshGroup.children, true);
+            for (const intersection of intersections) {
+                let photoGroup = intersection.object;
+                while (photoGroup && photoGroup !== photoMeshGroup && !photoGroup.userData.isMemoryPhoto) {
+                    photoGroup = photoGroup.parent;
+                }
+                if (photoGroup && photoGroup.userData.isMemoryPhoto) {
+                    launchHeartsFromPhoto(photoGroup);
+                    return;
+                }
+            }
+        }
+
+        function updateHeartParticles(dt) {
+            for (let i = heartParticles.length - 1; i >= 0; i--) {
+                const heart = heartParticles[i];
+                heart.age += dt;
+                const progress = heart.age / heart.lifetime;
+
+                heart.velocity.y -= 0.35 * dt;
+                heart.sprite.position.addScaledVector(heart.velocity, dt);
+                heart.sprite.material.rotation += heart.rotationSpeed * dt;
+                heart.sprite.material.opacity = Math.max(0, 0.96 * (1 - progress) * Math.min(1, heart.age * 8));
+
+                const scale = heart.size * (1 - progress * 0.2);
+                heart.sprite.scale.set(scale, scale, 1);
+
+                if (progress >= 1) {
+                    scene.remove(heart.sprite);
+                    heart.sprite.material.dispose();
+                    heartParticles.splice(i, 1);
+                }
+            }
         }
         // ============================================
         // XỬ LÝ UPLOAD ẢNH - Từ file hoặc thư mục
@@ -1170,6 +1283,8 @@
         }
 // wp/electronicminer wish you a Merry Christmas!
         function setupEvents() {
+            renderer.domElement.addEventListener('pointerdown', handlePhotoPointer, { passive: true });
+
             window.addEventListener('resize', () => {
                 camera.aspect = window.innerWidth / window.innerHeight;
                 camera.updateProjectionMatrix();
@@ -1227,6 +1342,7 @@
             
             // Cập nhật hiệu ứng tuyết rơi
             updateSnow();
+            updateHeartParticles(dt);
 
             composer.render();
         }
